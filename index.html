@@ -36,6 +36,12 @@
       <p class="privacy-note">Version sans IA : les noms d’équipage restent affichés localement dans ton navigateur. Aucun appel Claude/OpenAI, aucun backend. Seuls Google Calendar et les requêtes météo ICAO sont utilisés.</p>
     </section>
 
+
+    <section class="panel summary-main">
+      <h2>Synthèse</h2>
+      <pre id="briefOutput" class="brief-output">Aucune synthèse générée.</pre>
+    </section>
+
     <section class="grid two">
       <article class="panel">
         <div class="panel-head">
@@ -95,10 +101,6 @@
       <div id="weatherBox" class="weather-grid empty">Aucune météo chargée.</div>
     </section>
 
-    <section class="panel">
-      <h2>Synthèse</h2>
-      <pre id="briefOutput" class="brief-output">Aucune synthèse générée.</pre>
-    </section>
   </main>
 
   <dialog id="settingsDialog" class="settings-dialog">
@@ -131,7 +133,7 @@
         </label>
         <label class="field">
           <span>URL proxy météo Cloudflare Worker</span>
-          <input id="weatherProxyUrlInput" type="url" placeholder="https://crew-weather-proxy.xxx.workers.dev/weather" />
+          <input id="weatherProxyUrlInput" type="url" placeholder="https://crew-weather-proxy.xxx.workers.dev" />
         </label>
       </div>
 

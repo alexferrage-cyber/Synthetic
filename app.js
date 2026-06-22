@@ -166,6 +166,7 @@ async function loadSelectedDayFromGoogle() {
     const plan = buildDayPlan(events, date);
     renderPlan(plan);
     updateStatus(`${events.length} événement(s) lus, ${plan.sectors.length} vol(s) détecté(s).`);
+    await maybeAutoRefreshWeather();
   } catch (err) {
     updateStatus(err.message, 'bad');
   }
@@ -209,6 +210,7 @@ function parseManualText() {
   const plan = buildDayPlan(events, now);
   renderPlan(plan);
   updateStatus(`${blocks.length} bloc(s) analysé(s), ${plan.sectors.length} vol(s) détecté(s).`);
+  maybeAutoRefreshWeather();
 }
 
 function splitManualBlocks(text) {
@@ -420,7 +422,7 @@ function renderPlan(plan) {
   renderFlights(plan);
   renderRotation(plan);
   renderWeather(plan);
-  if (!plan) renderBrief('Aucune synthèse générée.');
+  renderBrief(plan ? generateLocalBriefing(plan) : 'Aucune synthèse générée.');
 }
 
 function renderMetrics(plan) {
@@ -459,7 +461,7 @@ function renderQuickSummary(plan) {
   const crewChangeText = c.crewChanges.length ? 'Changement équipage détecté.' : 'Équipage stable détecté.';
   box.appendChild(paragraph(crewChangeText));
   const wxCount = Object.keys(plan.weather || {}).length;
-  box.appendChild(paragraph(wxCount ? `Météo chargée pour ${wxCount} terrain(s).` : 'Météo non chargée. Clique METAR/TAF.'));
+  box.appendChild(paragraph(wxCount ? `Météo chargée pour ${wxCount} terrain(s).` : 'Météo auto en attente.'));
 }
 
 function renderAlerts(plan) {
@@ -575,28 +577,61 @@ function renderWeather(plan) {
   }
 }
 
-async function refreshWeather() {
+async function maybeAutoRefreshWeather() {
+  if (!currentPlan?.sectors?.length) return;
+  if (!settings.weatherProxyUrl) {
+    updateStatus('Journée chargée. Météo auto désactivée : URL proxy météo absente.', 'warn');
+    return;
+  }
+  await refreshWeather({ auto: true });
+}
+
+async function refreshWeather(options = {}) {
+  const auto = options?.auto === true;
   if (!currentPlan?.sectors?.length) return updateStatus('Charge d’abord une journée.', 'warn');
   const stations = [...new Set(currentPlan.sectors.flatMap(s => [s.depIcao, s.arrIcao]).filter(Boolean))];
   if (!stations.length) return updateStatus('Aucun ICAO disponible pour la météo.', 'warn');
-  updateStatus(`Chargement METAR/TAF : ${stations.join(', ')}…`);
+  updateStatus(`${auto ? 'Météo auto' : 'Chargement METAR/TAF'} : ${stations.join(', ')}…`);
   await Promise.all(stations.map(async (icao) => {
     currentPlan.weather[icao] = await fetchStationWeather(icao);
   }));
   renderWeather(currentPlan);
+  renderQuickSummary(currentPlan);
   renderBrief(generateLocalBriefing(currentPlan));
-  updateStatus('METAR/TAF chargés.');
+  updateStatus(`${auto ? 'Journée et météo chargées' : 'METAR/TAF chargés'}.`);
+}
+
+
+function buildWeatherProxyUrl(proxyUrl, icao) {
+  const cleaned = proxyUrl.trim();
+  const url = new URL(cleaned);
+
+  // Accepte les deux formats dans les paramètres :
+  // 1) https://xxx.workers.dev
+  // 2) https://xxx.workers.dev/weather
+  // L'ancien code appelait parfois /?icao=LFPG, ce qui donnait HTTP 404.
+  const path = url.pathname.replace(/\/+$/, '');
+  if (!path || path === '/') {
+    url.pathname = '/weather';
+  } else if (!path.endsWith('/weather')) {
+    url.pathname = `${path}/weather`;
+  } else {
+    url.pathname = path;
+  }
+
+  url.search = '';
+  url.searchParams.set('icao', icao);
+  return url;
 }
 
 async function fetchStationWeather(icao) {
-  const proxyUrl = (settings.weatherProxyUrl || '').trim().replace(/\/$/, '');
+  const proxyUrl = (settings.weatherProxyUrl || '').trim();
 
   if (proxyUrl) {
     try {
-      const url = new URL(proxyUrl);
-      url.searchParams.set('icao', icao);
+      const url = buildWeatherProxyUrl(proxyUrl, icao);
       const res = await fetch(url.toString(), { cache: 'no-store' });
-      if (!res.ok) throw new Error(`Proxy météo HTTP ${res.status}`);
+      if (!res.ok) throw new Error(`Proxy météo HTTP ${res.status} - ${url.pathname}`);
       const data = await res.json();
       return {
         metarRaw: data.metarRaw || '',
@@ -706,7 +741,7 @@ function generateLocalBriefing(plan) {
   lines.push('');
   lines.push('MÉTÉO ARRIVÉES');
   if (wxLines.length) lines.push(...wxLines);
-  else lines.push('- Météo non chargée. Clique METAR/TAF.');
+  else lines.push('- Météo non chargée ou en cours.');
 
   lines.push('');
   lines.push('ALERTES');

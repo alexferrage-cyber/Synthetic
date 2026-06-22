@@ -1,123 +1,40 @@
-# Crew Day Briefing — version locale sans IA, V2
+# Crew Day Briefing V2.2 — sans IA
 
-Application HTML/CSS/JS pour GitHub Pages.
+Version locale GitHub Pages, sans IA.
 
-## Changements V2
+## Changements V2.2
 
-- Suppression de toute logique d'IA.
-- Suppression des alertes et affichages liés à l'avion / version cabine.
-- Suppression de l'amplitude horaire dans les métriques principales.
-- Synthèse locale recentrée sur :
-  - départ maison ;
-  - départ navette ;
-  - routing ;
-  - TTM à surveiller ;
-  - équipage et changement équipage ;
-  - météo METAR/TAF aux arrivées.
-- Ajout d'un proxy météo Cloudflare Worker optionnel, sans clé API, sans IA.
+- La **synthèse est affichée en haut** de la page, juste après le bloc de chargement.
+- La synthèse se génère automatiquement après chargement de la journée.
+- La météo METAR/TAF se charge automatiquement après récupération des vols si une URL de proxy météo est configurée.
+- Le bouton METAR/TAF reste disponible pour forcer un rechargement météo.
+- Aucun appel Claude/OpenAI. Aucun backend IA.
+- Les noms d’équipage restent uniquement côté navigateur.
 
-## Données
+## Proxy météo
 
-L'application lit Google Calendar en lecture seule. Les noms d'équipage restent dans le navigateur. Aucun appel Claude/OpenAI.
-
-Pour la météo, deux modes existent :
-
-1. **Direct AviationWeather depuis le navigateur** : peut être bloqué par CORS selon navigateur/réseau.
-2. **Proxy météo Cloudflare Worker** : recommandé. Le proxy reçoit uniquement un code ICAO, par exemple `LFPG`. Il ne reçoit ni calendrier, ni équipage, ni routing complet.
-
-## Installation GitHub Pages
-
-1. Dézipper le dossier.
-2. Copier les fichiers à la racine du dépôt GitHub Pages :
-   - `index.html`
-   - `style.css`
-   - `app.js`
-   - `manifest.webmanifest`
-   - `.nojekyll`
-3. Activer GitHub Pages sur la branche principale.
-4. Ouvrir l'URL GitHub Pages.
-
-## Google OAuth
-
-Dans Google Cloud :
-
-- App type : Web application.
-- Authorized JavaScript origins :
-  - `https://TON-PSEUDO.github.io`
-- Scope :
-  - `https://www.googleapis.com/auth/calendar.events.readonly`
-- Activer :
-  - `Google Calendar API`
-- Ajouter ton compte en Test user si l'app est en mode Testing.
-
-Dans l'app :
-
-- Calendar ID : `primary` ou l'adresse de l'agenda, par exemple `ferrageairfrance@gmail.com`.
-
-## Proxy météo Cloudflare Worker
-
-Le dossier `worker/` contient un proxy météo simple :
-
-- `worker/weather-proxy.js`
-- `worker/wrangler.toml`
-
-### Déploiement rapide
-
-1. Créer un compte Cloudflare si nécessaire.
-2. Installer Wrangler :
-
-```bash
-npm install -g wrangler
-```
-
-3. Se connecter :
-
-```bash
-wrangler login
-```
-
-4. Depuis le dossier `worker/`, déployer :
-
-```bash
-wrangler deploy
-```
-
-5. Cloudflare donne une URL du type :
+Dans Paramètres, coller l’URL Cloudflare Worker. Les deux formats sont acceptés :
 
 ```text
-https://crew-weather-proxy.xxx.workers.dev
+https://fancy-fog-d723.alex-ferrage.workers.dev
 ```
 
-6. Dans l'app, ouvrir **Paramètres** et mettre :
+ou
 
 ```text
-https://crew-weather-proxy.xxx.workers.dev/weather
+https://fancy-fog-d723.alex-ferrage.workers.dev/weather
 ```
 
-7. Enregistrer, puis cliquer sur **METAR/TAF**.
+Le Worker reçoit uniquement des codes ICAO, par exemple LFPG, LPPT, LFML.
 
-### Sécuriser CORS
+## Déploiement GitHub Pages
 
-Dans `worker/wrangler.toml`, remplace :
+Remplacer les fichiers du dépôt GitHub Pages par :
 
-```toml
-ALLOWED_ORIGIN = "*"
-```
+- `index.html`
+- `style.css`
+- `app.js`
+- `manifest.webmanifest`
+- `.nojekyll`
 
-par ton origine GitHub Pages :
-
-```toml
-ALLOWED_ORIGIN = "https://alexferrage-cyber.github.io"
-```
-
-Puis redéploie :
-
-```bash
-wrangler deploy
-```
-
-## Limites
-
-- Le décodage METAR/TAF est volontairement simple et indicatif.
-- L'application ne remplace pas le briefing officiel compagnie, les NOTAM, les dossiers perfo ou les procédures.
-- Le parser dépend du format des événements Google Calendar. Si CrewMobile change le format, il faudra ajuster les regex.
+Puis attendre la mise à jour GitHub Pages.
