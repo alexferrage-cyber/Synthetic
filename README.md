@@ -1,89 +1,123 @@
-# Crew Day Briefing — version locale sans IA
+# Crew Day Briefing — version locale sans IA, V2
 
-Application web statique pour générer une synthèse de journée de vol depuis Google Calendar : vols, équipage, avion, TTM, départ maison/navette et METAR/TAF.
+Application HTML/CSS/JS pour GitHub Pages.
 
-Cette version ne contient pas de module IA, pas de backend, pas de Worker et pas de clé API IA.
+## Changements V2
 
-## Principe de confidentialité
+- Suppression de toute logique d'IA.
+- Suppression des alertes et affichages liés à l'avion / version cabine.
+- Suppression de l'amplitude horaire dans les métriques principales.
+- Synthèse locale recentrée sur :
+  - départ maison ;
+  - départ navette ;
+  - routing ;
+  - TTM à surveiller ;
+  - équipage et changement équipage ;
+  - météo METAR/TAF aux arrivées.
+- Ajout d'un proxy météo Cloudflare Worker optionnel, sans clé API, sans IA.
 
-- Les noms d’équipage sont lus depuis Google Calendar et affichés dans l’application.
-- Les noms d’équipage restent dans le navigateur : ils ne sont pas envoyés à Claude, OpenAI ou autre IA.
-- L’application ne stocke dans `localStorage` que les paramètres : Client ID Google, Calendar ID, H-2, H-55, seuil TTM, base, mots-clés.
-- Le briefing généré n’est pas sauvegardé durablement dans `localStorage`.
-- Les appels météo envoient uniquement les codes ICAO, par exemple `LFPG`, `EDDM`, `LFBD`, vers AviationWeather.
-- L’application demande Google Calendar en lecture seule avec le scope `calendar.events.readonly`.
+## Données
 
-## Fonctionnalités
+L'application lit Google Calendar en lecture seule. Les noms d'équipage restent dans le navigateur. Aucun appel Claude/OpenAI.
 
-- Connexion Google Calendar en lecture seule.
-- Lecture des événements sur la date choisie, avec extension jusqu’au lendemain matin.
-- Détection des vols au format : `AF1822 (CDG-MUC) 320`.
-- Parsing :
-  - numéro de vol ;
-  - départ / arrivée ;
-  - STD / STA ;
-  - type avion ;
-  - version cabine ;
-  - immatriculation si présente ;
-  - équipage ;
-  - découcher ;
-  - temps d’arrêt.
-- Parsing rotation type `MLR...` : HC, HDV, réengagement, indemnités.
-- Calculs :
-  - départ maison H-2h par défaut ;
-  - départ navette H-55 min par défaut ;
-  - TTM entre secteurs ;
-  - temps de vol total ;
-  - amplitude entre premier STD et dernière STA ;
-  - alertes TTM court ;
-  - alertes changement avion / version cabine ;
-  - alertes changement équipage.
-- METAR/TAF via AviationWeather avec décodage simple.
-- Synthèse locale générée par règles, sans IA.
-- Saisie manuelle pour tester sans connexion Google.
+Pour la météo, deux modes existent :
 
-## Fichiers
+1. **Direct AviationWeather depuis le navigateur** : peut être bloqué par CORS selon navigateur/réseau.
+2. **Proxy météo Cloudflare Worker** : recommandé. Le proxy reçoit uniquement un code ICAO, par exemple `LFPG`. Il ne reçoit ni calendrier, ni équipage, ni routing complet.
 
-```text
-crew-day-briefing-local/
-├─ index.html
-├─ style.css
-├─ app.js
-├─ manifest.webmanifest
-├─ .nojekyll
-└─ README.md
+## Installation GitHub Pages
+
+1. Dézipper le dossier.
+2. Copier les fichiers à la racine du dépôt GitHub Pages :
+   - `index.html`
+   - `style.css`
+   - `app.js`
+   - `manifest.webmanifest`
+   - `.nojekyll`
+3. Activer GitHub Pages sur la branche principale.
+4. Ouvrir l'URL GitHub Pages.
+
+## Google OAuth
+
+Dans Google Cloud :
+
+- App type : Web application.
+- Authorized JavaScript origins :
+  - `https://TON-PSEUDO.github.io`
+- Scope :
+  - `https://www.googleapis.com/auth/calendar.events.readonly`
+- Activer :
+  - `Google Calendar API`
+- Ajouter ton compte en Test user si l'app est en mode Testing.
+
+Dans l'app :
+
+- Calendar ID : `primary` ou l'adresse de l'agenda, par exemple `ferrageairfrance@gmail.com`.
+
+## Proxy météo Cloudflare Worker
+
+Le dossier `worker/` contient un proxy météo simple :
+
+- `worker/weather-proxy.js`
+- `worker/wrangler.toml`
+
+### Déploiement rapide
+
+1. Créer un compte Cloudflare si nécessaire.
+2. Installer Wrangler :
+
+```bash
+npm install -g wrangler
 ```
 
-## Déploiement GitHub Pages
+3. Se connecter :
 
-1. Crée un dépôt GitHub, par exemple `crew-day-briefing`.
-2. Envoie les fichiers à la racine du dépôt.
-3. Dans GitHub : `Settings` → `Pages`.
-4. Source : `Deploy from a branch`.
-5. Branche : `main`, dossier `/root`.
-6. Ouvre l’URL GitHub Pages générée.
+```bash
+wrangler login
+```
 
-## Configuration Google OAuth
+4. Depuis le dossier `worker/`, déployer :
 
-1. Va dans Google Cloud Console.
-2. Crée un projet.
-3. Active `Google Calendar API`.
-4. Configure l’écran de consentement OAuth.
-5. Crée un identifiant `OAuth client ID` de type `Web application`.
-6. Ajoute ton domaine GitHub Pages dans `Authorized JavaScript origins`, par exemple :
-   - `https://TON_USER.github.io`
-7. Copie le `Client ID` dans `Paramètres` de l’app.
-8. Mets le Calendar ID :
-   - `primary` pour l’agenda principal ;
-   - ou l’adresse de l’agenda CrewMobile si les vols sont dans un agenda séparé.
+```bash
+wrangler deploy
+```
 
-## Recommandation
+5. Cloudflare donne une URL du type :
 
-Le meilleur montage confidentialité est d’utiliser un agenda séparé contenant uniquement les vols. Ainsi, l’application ne lit pas les événements personnels de la journée.
+```text
+https://crew-weather-proxy.xxx.workers.dev
+```
 
-## Limites connues
+6. Dans l'app, ouvrir **Paramètres** et mettre :
 
-- Le parser est calibré sur les captures Google Calendar fournies. Si CrewMobile change le format, il faudra ajuster quelques regex.
-- Le changement d’avion est certain seulement si l’immatriculation est présente et différente. Si seule la version cabine change, l’app signale un changement probable.
-- Le décodage METAR/TAF est volontairement simple et ne remplace pas les outils opérationnels officiels.
-- Si AviationWeather bloque les requêtes navigateur par CORS selon le contexte, la météo peut ne pas se charger ; le reste de l’app continue de fonctionner.
+```text
+https://crew-weather-proxy.xxx.workers.dev/weather
+```
+
+7. Enregistrer, puis cliquer sur **METAR/TAF**.
+
+### Sécuriser CORS
+
+Dans `worker/wrangler.toml`, remplace :
+
+```toml
+ALLOWED_ORIGIN = "*"
+```
+
+par ton origine GitHub Pages :
+
+```toml
+ALLOWED_ORIGIN = "https://alexferrage-cyber.github.io"
+```
+
+Puis redéploie :
+
+```bash
+wrangler deploy
+```
+
+## Limites
+
+- Le décodage METAR/TAF est volontairement simple et indicatif.
+- L'application ne remplace pas le briefing officiel compagnie, les NOTAM, les dossiers perfo ou les procédures.
+- Le parser dépend du format des événements Google Calendar. Si CrewMobile change le format, il faudra ajuster les regex.

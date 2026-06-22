@@ -2,12 +2,13 @@
 'use strict';
 
 const DEFAULT_SETTINGS = {
-  googleClientId: '',
+  googleClientId: '741230543983-gs16l5qp9mmmj6peoch347vahj5oq6sc.apps.googleusercontent.com',
   calendarId: 'primary',
   homeLeadMinutes: 120,
   shuttleLeadMinutes: 55,
   shortTtmMinutes: 55,
   homeBase: 'CDG',
+  weatherProxyUrl: '',
   flightKeywords: ['AF', 'flight', 'vol', 'crew', 'duty', 'report', 'dep', 'arr', 'MLR']
 };
 
@@ -26,7 +27,7 @@ const $ = (id) => document.getElementById(id);
 window.addEventListener('DOMContentLoaded', () => {
   initialiseUi();
   bindEvents();
-  updateStatus('Prêt. Configure le Client ID Google, puis charge une date.');
+  updateStatus('Prêt. Connecte Google Calendar, puis charge une date.');
 });
 
 function initialiseUi() {
@@ -57,6 +58,7 @@ function fillSettingsDialog() {
   $('shuttleLeadInput').value = settings.shuttleLeadMinutes;
   $('shortTtmInput').value = settings.shortTtmMinutes;
   $('homeBaseInput').value = settings.homeBase;
+  if ($('weatherProxyUrlInput')) $('weatherProxyUrlInput').value = settings.weatherProxyUrl || '';
   $('flightKeywordsInput').value = settings.flightKeywords.join(', ');
 }
 
@@ -68,6 +70,7 @@ function saveSettingsFromDialog() {
     shuttleLeadMinutes: Number($('shuttleLeadInput').value) || DEFAULT_SETTINGS.shuttleLeadMinutes,
     shortTtmMinutes: Number($('shortTtmInput').value) || DEFAULT_SETTINGS.shortTtmMinutes,
     homeBase: ($('homeBaseInput').value.trim() || 'CDG').toUpperCase(),
+    weatherProxyUrl: $('weatherProxyUrlInput') ? $('weatherProxyUrlInput').value.trim().replace(/\/$/, '') : '',
     flightKeywords: $('flightKeywordsInput').value.split(',').map(s => s.trim()).filter(Boolean)
   };
   saveSettings(settings);
@@ -153,11 +156,11 @@ async function loadSelectedDayFromGoogle() {
   updateStatus('Chargement Google Calendar…');
   try {
     const res = await fetch(url, { headers: { Authorization: `Bearer ${googleAccessToken}` } });
-    if (res.status === 401 || res.status === 403) {
-      googleAccessToken = '';
-      throw new Error('Autorisation expirée ou refusée. Reconnecte Google Calendar.');
+    if (!res.ok) {
+      const details = await readGoogleError(res);
+      if (res.status === 401) googleAccessToken = '';
+      throw new Error(details);
     }
-    if (!res.ok) throw new Error(`Google Calendar HTTP ${res.status}`);
     const data = await res.json();
     const events = data.items || [];
     const plan = buildDayPlan(events, date);
@@ -166,6 +169,34 @@ async function loadSelectedDayFromGoogle() {
   } catch (err) {
     updateStatus(err.message, 'bad');
   }
+}
+
+
+async function readGoogleError(res) {
+  let body = '';
+  try { body = await res.text(); } catch { body = ''; }
+  let message = body;
+  let reason = '';
+  try {
+    const json = JSON.parse(body);
+    message = json?.error?.message || body;
+    reason = json?.error?.errors?.[0]?.reason || json?.error?.status || '';
+  } catch { /* keep text body */ }
+
+  const lower = `${message} ${reason}`.toLowerCase();
+  if (res.status === 401) {
+    return 'Autorisation Google expirée. Clique de nouveau sur « Connecter Google Calendar ».';
+  }
+  if (res.status === 403 && /disabled|not been used|accessnotconfigured|api has not been used/.test(lower)) {
+    return 'Google Calendar API non activée dans ce projet Google Cloud. Va dans APIs & Services > Library > Google Calendar API > Enable, attends 2 minutes, puis reconnecte.';
+  }
+  if (res.status === 403 && /insufficient|scope|permission/.test(lower)) {
+    return 'Droits insuffisants pour lire Google Calendar. Vérifie le scope calendar.events.readonly dans Google Cloud, ajoute ton Gmail dans Test users, puis reconnecte en acceptant le consentement.';
+  }
+  if (res.status === 403 && /not found|forbidden/.test(lower)) {
+    return `Accès refusé à l’agenda « ${settings.calendarId || 'primary'} ». Vérifie Calendar ID, Test users et autorisation OAuth. Détail Google : ${message}`;
+  }
+  return `Google Calendar HTTP ${res.status}${reason ? ` / ${reason}` : ''} : ${message}`;
 }
 
 function parseManualText() {
@@ -247,8 +278,6 @@ function parseSectorEvent(sourceId, summary, description, sourceStart, sourceEnd
   const titleMatch = summary.match(/\b([A-Z]{2}\d{2,4})\s*\((\w{3})\s*-\s*(\w{3})\)\s*([A-Z0-9-]+)?/i);
   const depLine = description.match(/Départ\s+([A-Z]{3})\s+([^\n]+?)\s+(\d{1,2}:\d{2})\s*(?:\(([+-]\d{2}:?\d{2})\))?/i);
   const arrLine = description.match(/Arriv[ée]e?\s+([A-Z]{3})\s+([^\n]+?)\s+(\d{1,2}:\d{2})\s*(?:\(([+-]\d{2}:?\d{2})\))?/i);
-  const aircraftLine = description.match(/Avion\s+([A-Z0-9-]+)(?:\s*,\s*version\s*([^\n]+))?/i);
-  const regMatch = `${summary}\n${description}`.match(/\b([A-Z]-[A-Z0-9]{3,5})\b/i);
   const layoverMatch = description.match(/D[ée]coucher\s+[àa]\s+([A-Z]{3})/i);
   const groundStopMatch = description.match(/Temps\s+d['’]?arr[eê]t\s+([0-9]{1,2}h[0-9]{2})/i);
 
@@ -268,9 +297,6 @@ function parseSectorEvent(sourceId, summary, description, sourceStart, sourceEnd
     arrIcao: iataToIcao(arr),
     start: start || sourceStart || new Date(),
     end: end || sourceEnd || addMinutes(start || new Date(), 90),
-    aircraftType: (aircraftLine?.[1] || titleMatch?.[4] || '').toUpperCase(),
-    aircraftVersion: cleanAircraftVersion(aircraftLine?.[2] || ''),
-    registration: regMatch?.[1]?.toUpperCase() || '',
     crew: parseCrew(description),
     layover: layoverMatch?.[1]?.toUpperCase() || '',
     groundStop: groundStopMatch?.[1] || '',
@@ -350,9 +376,8 @@ function calculateDay(sectors, rotation) {
   const totalFlightMinutes = sectors.reduce((acc, s) => acc + Math.max(0, diffMinutes(s.start, s.end)), 0);
   const dutySpanMinutes = diffMinutes(first.start, last.end);
   const route = [first.dep, ...sectors.map(s => s.arr)].filter(Boolean).join('-');
-  const aircraftChanges = detectAircraftChanges(sectors);
   const crewChanges = detectCrewChanges(sectors);
-  return { first, last, homeDeparture, shuttleDeparture, ttms, totalFlightMinutes, dutySpanMinutes, route, aircraftChanges, crewChanges, rotation };
+  return { first, last, homeDeparture, shuttleDeparture, ttms, totalFlightMinutes, dutySpanMinutes, route, crewChanges, rotation };
 }
 
 function ttmStatus(minutes) {
@@ -360,21 +385,6 @@ function ttmStatus(minutes) {
   if (minutes < settings.shortTtmMinutes) return 'bad';
   if (minutes < settings.shortTtmMinutes + 20) return 'warn';
   return 'ok';
-}
-
-function detectAircraftChanges(sectors) {
-  const changes = [];
-  for (let i = 0; i < sectors.length - 1; i++) {
-    const a = sectors[i];
-    const b = sectors[i + 1];
-    const regChange = a.registration && b.registration && a.registration !== b.registration;
-    const versionChange = a.aircraftVersion && b.aircraftVersion && a.aircraftVersion !== b.aircraftVersion;
-    const typeChange = a.aircraftType && b.aircraftType && a.aircraftType !== b.aircraftType;
-    if (regChange || versionChange || typeChange) {
-      changes.push({ from: a, to: b, regChange, versionChange, typeChange });
-    }
-  }
-  return changes;
 }
 
 function detectCrewChanges(sectors) {
@@ -393,13 +403,6 @@ function buildAlerts(plan) {
   for (const ttm of plan.calculations.ttms) {
     if (ttm.status === 'bad') alerts.push({ level: 'bad', text: `TTM court entre ${ttm.from.flightNo} et ${ttm.to.flightNo} : ${ttm.label}.` });
     if (ttm.status === 'warn') alerts.push({ level: 'warn', text: `TTM à surveiller entre ${ttm.from.flightNo} et ${ttm.to.flightNo} : ${ttm.label}.` });
-  }
-  for (const ch of plan.calculations.aircraftChanges) {
-    const details = [];
-    if (ch.regChange) details.push(`immatriculation ${ch.from.registration} → ${ch.to.registration}`);
-    if (ch.versionChange) details.push(`version ${ch.from.aircraftVersion} → ${ch.to.aircraftVersion}`);
-    if (ch.typeChange) details.push(`type ${ch.from.aircraftType} → ${ch.to.aircraftType}`);
-    alerts.push({ level: 'warn', text: `Changement avion probable entre ${ch.from.flightNo} et ${ch.to.flightNo} (${details.join(', ')}).` });
   }
   for (const ch of plan.calculations.crewChanges) alerts.push({ level: 'warn', text: `Changement équipage détecté entre ${ch.from.flightNo} et ${ch.to.flightNo}.` });
   if (plan.sectors.some(s => !s.depIcao || !s.arrIcao)) alerts.push({ level: 'warn', text: 'Certains IATA ne sont pas mappés en ICAO : météo auto impossible pour ces terrains.' });
@@ -429,9 +432,7 @@ function renderMetrics(plan) {
     ['Départ maison', formatTime(c.homeDeparture), `H-${settings.homeLeadMinutes} avant STD ${formatTime(c.first.start)}`],
     ['Départ navette', formatTime(c.shuttleDeparture), `H-${settings.shuttleLeadMinutes} avant 1er vol`],
     ['Route', c.route || '—', `${plan.sectors.length} secteur(s)`],
-    ['Temps de vol', formatDuration(c.totalFlightMinutes), 'Somme STD/STA agenda'],
-    ['Amplitude vols', formatDuration(c.dutySpanMinutes), `${formatTime(c.first.start)} → ${formatTime(c.last.end)}`],
-    ['Fin journée', formatTime(c.last.end), c.last.layover ? `Découcher ${c.last.layover}` : '—']
+    ['Fin journée', formatTime(c.last.end), c.last.layover ? `Découcher ${c.last.layover}` : 'Dernière arrivée']
   ];
   for (const [label, value, sub] of metrics) {
     const div = document.createElement('div');
@@ -455,8 +456,10 @@ function renderQuickSummary(plan) {
   box.appendChild(paragraph(`Départ maison conseillé ${formatTime(c.homeDeparture)}. Départ navette ${formatTime(c.shuttleDeparture)}.`));
   const ttmText = c.ttms.length ? c.ttms.map(t => `${t.from.arr}: ${t.label}`).join(' · ') : 'Pas de TTM.';
   box.appendChild(paragraph(`TTM : ${ttmText}`));
-  const aircraft = summarizeAircraft(plan.sectors);
-  box.appendChild(paragraph(`Avion : ${aircraft || 'non détecté'}.`));
+  const crewChangeText = c.crewChanges.length ? 'Changement équipage détecté.' : 'Équipage stable détecté.';
+  box.appendChild(paragraph(crewChangeText));
+  const wxCount = Object.keys(plan.weather || {}).length;
+  box.appendChild(paragraph(wxCount ? `Météo chargée pour ${wxCount} terrain(s).` : 'Météo non chargée. Clique METAR/TAF.'));
 }
 
 function renderAlerts(plan) {
@@ -481,7 +484,7 @@ function renderTimeline(plan) {
   const items = [];
   items.push({ time: plan.calculations.homeDeparture, title: 'Départ maison', meta: `H-${settings.homeLeadMinutes} avant ${plan.calculations.first.flightNo}` });
   items.push({ time: plan.calculations.shuttleDeparture, title: 'Départ navette', meta: `H-${settings.shuttleLeadMinutes} avant ${plan.calculations.first.flightNo}` });
-  for (const s of plan.sectors) items.push({ time: s.start, title: `${s.flightNo} ${s.dep}-${s.arr}`, meta: `${formatTime(s.start)}-${formatTime(s.end)} · ${s.aircraftType || ''} ${s.aircraftVersion || ''}` });
+  for (const s of plan.sectors) items.push({ time: s.start, title: `${s.flightNo} ${s.dep}-${s.arr}`, meta: `${formatTime(s.start)}-${formatTime(s.end)}` });
   items.sort((a, b) => a.time - b.time);
   for (const item of items) {
     const div = document.createElement('div');
@@ -522,7 +525,6 @@ function renderFlights(plan) {
       <div class="kv">
         <span>STD/STA</span><span>${escapeHtml(formatDateTime(s.start))} → ${escapeHtml(formatDateTime(s.end))}</span>
         <span>Durée</span><span>${escapeHtml(formatDuration(diffMinutes(s.start, s.end)))}</span>
-        <span>Avion</span><span>${escapeHtml([s.registration, s.aircraftType, s.aircraftVersion].filter(Boolean).join(' · ') || '—')}</span>
         <span>Météo</span><span>${escapeHtml([s.depIcao, s.arrIcao].filter(Boolean).join(' / ') || 'ICAO non mappé')}</span>
       </div>
       ${crewHtml}
@@ -564,7 +566,7 @@ function renderWeather(plan) {
     const div = document.createElement('div');
     div.className = 'card weather-card';
     div.innerHTML = `
-      <div class="card-title"><strong>${escapeHtml(icao)}</strong><span class="badge ${wx.error ? 'bad' : 'ok'}">${wx.error ? 'erreur' : 'METAR/TAF'}</span></div>
+      <div class="card-title"><strong>${escapeHtml(icao)}</strong><span class="badge ${wx.error ? 'bad' : 'ok'}">${wx.error ? 'erreur' : (wx.source || 'METAR/TAF')}</span></div>
       ${wx.error ? `<p class="muted">${escapeHtml(wx.error)}</p>` : ''}
       ${wx.metarRaw ? `<h3>METAR décodé</h3><pre>${escapeHtml(wx.metarRaw)}\n\n${escapeHtml(decodeMetar(wx.metarRaw))}</pre>` : ''}
       ${wx.tafRaw ? `<h3>TAF</h3><pre>${escapeHtml(wx.tafRaw)}\n\n${escapeHtml(decodeTaf(wx.tafRaw))}</pre>` : ''}
@@ -587,17 +589,40 @@ async function refreshWeather() {
 }
 
 async function fetchStationWeather(icao) {
+  const proxyUrl = (settings.weatherProxyUrl || '').trim().replace(/\/$/, '');
+
+  if (proxyUrl) {
+    try {
+      const url = new URL(proxyUrl);
+      url.searchParams.set('icao', icao);
+      const res = await fetch(url.toString(), { cache: 'no-store' });
+      if (!res.ok) throw new Error(`Proxy météo HTTP ${res.status}`);
+      const data = await res.json();
+      return {
+        metarRaw: data.metarRaw || '',
+        tafRaw: data.tafRaw || '',
+        source: data.source || 'proxy météo'
+      };
+    } catch (err) {
+      return { error: `Proxy météo : ${err.message}`, metarRaw: '', tafRaw: '' };
+    }
+  }
+
   try {
     const [metarRes, tafRes] = await Promise.all([
-      fetch(`https://aviationweather.gov/api/data/metar?ids=${encodeURIComponent(icao)}&format=json`),
-      fetch(`https://aviationweather.gov/api/data/taf?ids=${encodeURIComponent(icao)}&format=json`)
+      fetch(`https://aviationweather.gov/api/data/metar?ids=${encodeURIComponent(icao)}&format=json`, { cache: 'no-store' }),
+      fetch(`https://aviationweather.gov/api/data/taf?ids=${encodeURIComponent(icao)}&format=json`, { cache: 'no-store' })
     ]);
-    if (!metarRes.ok && !tafRes.ok) throw new Error('API météo indisponible ou CORS bloqué');
+    if (!metarRes.ok && !tafRes.ok) throw new Error('API météo indisponible');
     const metarJson = metarRes.ok ? await metarRes.json() : [];
     const tafJson = tafRes.ok ? await tafRes.json() : [];
     return normalizeWeatherResponse(icao, { metar: metarJson, taf: tafJson });
   } catch (err) {
-    return { error: err.message, metarRaw: '', tafRaw: '' };
+    return {
+      error: `Météo non chargée depuis le navigateur. Cause probable : CORS AviationWeather. Configure l’URL du proxy météo Cloudflare Worker dans Paramètres. Détail : ${err.message}`,
+      metarRaw: '',
+      tafRaw: ''
+    };
   }
 }
 
@@ -661,37 +686,58 @@ function generateLocalBriefing(plan) {
   lines.push(`Dernière STA : ${formatTime(c.last.end)} (${c.last.arr})`);
   lines.push(`Départ maison : ${formatTime(c.homeDeparture)} (H-${settings.homeLeadMinutes})`);
   lines.push(`Départ navette : ${formatTime(c.shuttleDeparture)} (H-${settings.shuttleLeadMinutes})`);
-  lines.push(`Temps de vol total agenda : ${formatDuration(c.totalFlightMinutes)}`);
   if (plan.rotation?.hc || plan.rotation?.hdv) lines.push(`Rotation : HC ${plan.rotation.hc || '—'} / HDV ${plan.rotation.hdv || '—'}`);
+
   lines.push('');
-  lines.push('VOLS');
-  for (const s of plan.sectors) {
-    lines.push(`- ${s.flightNo} ${s.dep}-${s.arr} ${formatTime(s.start)}-${formatTime(s.end)} · ${[s.registration, s.aircraftType, s.aircraftVersion].filter(Boolean).join(' · ') || 'avion non détecté'}`);
-  }
-  lines.push('');
-  lines.push('TTM');
-  if (c.ttms.length) c.ttms.forEach(t => lines.push(`- ${t.from.arr} entre ${t.from.flightNo}/${t.to.flightNo} : ${t.label} (${labelStatus(t.status)})`));
+  lines.push('TTM À SURVEILLER');
+  const watchTtms = c.ttms.filter(t => t.status !== 'ok');
+  if (watchTtms.length) watchTtms.forEach(t => lines.push(`- ${t.from.arr} entre ${t.from.flightNo}/${t.to.flightNo} : ${t.label} (${labelStatus(t.status)})`));
+  else if (c.ttms.length) lines.push('- Aucun TTM court selon le seuil paramétré.');
   else lines.push('- Pas de TTM.');
+
   lines.push('');
   lines.push('ÉQUIPAGE');
   const crew = c.first.crew || [];
   if (crew.length) crew.forEach(member => lines.push(`- ${member.role ? `${member.role} ` : ''}${member.name}`));
   else lines.push('- Non détecté.');
+  if (c.crewChanges.length) c.crewChanges.forEach(ch => lines.push(`- Changement détecté entre ${ch.from.flightNo} et ${ch.to.flightNo}.`));
+
+  const wxLines = buildWeatherBriefLines(plan);
+  lines.push('');
+  lines.push('MÉTÉO ARRIVÉES');
+  if (wxLines.length) lines.push(...wxLines);
+  else lines.push('- Météo non chargée. Clique METAR/TAF.');
+
   lines.push('');
   lines.push('ALERTES');
-  plan.alerts.forEach(a => lines.push(`- ${a.text}`));
-  const wxLines = Object.entries(plan.weather || {}).map(([icao, wx]) => {
-    const decoded = wx.metarRaw ? decodeMetar(wx.metarRaw).split('\n')[0] : 'METAR absent';
-    return `- ${icao}: ${decoded}`;
-  });
-  if (wxLines.length) {
-    lines.push('');
-    lines.push('MÉTÉO');
-    lines.push(...wxLines);
-  }
+  plan.alerts
+    .filter(a => !/avion/i.test(a.text))
+    .forEach(a => lines.push(`- ${a.text}`));
+
   lines.push('');
   lines.push('Note : synthèse indicative. Le briefing officiel, les NOTAM, perfo et procédures compagnie restent prioritaires.');
   return lines.join('\n');
+}
+
+function buildWeatherBriefLines(plan) {
+  const lines = [];
+  for (const s of plan.sectors) {
+    const icao = s.arrIcao;
+    if (!icao) {
+      lines.push(`- ${s.flightNo} arrivée ${s.arr} ${formatTime(s.end)} : ICAO non mappé.`);
+      continue;
+    }
+    const wx = plan.weather?.[icao];
+    if (!wx) continue;
+    if (wx.error) {
+      lines.push(`- ${s.flightNo} arrivée ${s.arr}/${icao} ${formatTime(s.end)} : météo non chargée (${wx.error}).`);
+      continue;
+    }
+    const metarLine = wx.metarRaw ? decodeMetar(wx.metarRaw).split('\n').slice(0, 2).join(' ') : 'METAR absent.';
+    const tafLine = wx.tafRaw ? decodeTaf(wx.tafRaw).split('\n').slice(0, 2).join(' ') : 'TAF absent.';
+    lines.push(`- ${s.flightNo} arrivée ${s.arr}/${icao} ${formatTime(s.end)} : ${metarLine} TAF : ${tafLine}`);
+  }
+  return lines;
 }
 
 function renderBrief(text) {
@@ -751,18 +797,11 @@ function inferEndFromText(text, baseDate) {
   return m ? parseFrenchEventDate('', m[1], m[2], baseDate) : null;
 }
 
-function cleanAircraftVersion(value) {
-  return value.replace(/\s+/g, ' ').trim();
-}
 
 function iataToIcao(iata) {
   return IATA_TO_ICAO[(iata || '').toUpperCase()] || '';
 }
 
-function summarizeAircraft(sectors) {
-  const unique = [...new Set(sectors.map(s => [s.registration, s.aircraftType, s.aircraftVersion].filter(Boolean).join(' ')).filter(Boolean))];
-  return unique.join(' / ');
-}
 
 function labelStatus(status) {
   return status === 'ok' ? 'confortable' : status === 'warn' ? 'à surveiller' : 'court';

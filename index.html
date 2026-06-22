@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Crew Day Briefing</title>
-  <meta name="description" content="Synthèse locale de journée de vol depuis Google Calendar avec TTM, équipage, avion et METAR/TAF." />
+  <meta name="description" content="Synthèse locale de journée de vol depuis Google Calendar avec TTM, équipage et METAR/TAF." />
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="stylesheet" href="style.css" />
   <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -43,7 +43,7 @@
           <button id="parseManualBtn" class="btn small" type="button">Analyser</button>
         </div>
         <p class="muted">Colle ici un ou plusieurs événements Google Calendar si tu veux tester sans connexion.</p>
-        <textarea id="manualInput" rows="12" spellcheck="false" placeholder="Exemple :&#10;AF1822 (CDG-MUC) 320&#10;Départ CDG lun. 15 juin 15:45 (+02:00)&#10;Arrivée MUC lun. 15 juin 17:20 (+02:00)&#10;Avion 320, version 8C 162Y&#10;&#10;Equipage :&#10;- CDB ..."></textarea>
+        <textarea id="manualInput" rows="12" spellcheck="false" placeholder="Exemple :&#10;AF1822 (CDG-MUC) 320&#10;Départ CDG lun. 15 juin 15:45 (+02:00)&#10;Arrivée MUC lun. 15 juin 17:20 (+02:00)&#10;&#10;Equipage :&#10;- CDB ..."></textarea>
       </article>
 
       <article class="panel summary-card">
@@ -91,7 +91,7 @@
 
     <section class="panel">
       <h2>Météo METAR / TAF</h2>
-      <p class="muted">Source AviationWeather. L’app envoie uniquement les codes ICAO demandés, pas ton calendrier ni les noms d’équipage. Décodage indicatif uniquement.</p>
+      <p class="muted">Source AviationWeather. En pur GitHub Pages, la météo peut être bloquée par CORS : utilise le proxy météo fourni. Le proxy reçoit uniquement des codes ICAO, pas ton calendrier ni les noms d’équipage. Décodage indicatif uniquement.</p>
       <div id="weatherBox" class="weather-grid empty">Aucune météo chargée.</div>
     </section>
 
@@ -128,6 +128,10 @@
         <label class="field">
           <span>Base habituelle</span>
           <input id="homeBaseInput" type="text" maxlength="4" placeholder="CDG" />
+        </label>
+        <label class="field">
+          <span>URL proxy météo Cloudflare Worker</span>
+          <input id="weatherProxyUrlInput" type="url" placeholder="https://crew-weather-proxy.xxx.workers.dev/weather" />
         </label>
       </div>
 
